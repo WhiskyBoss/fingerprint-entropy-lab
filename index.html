@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>指紋熵實驗室 Fingerprint Entropy Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:#0c1222;color:#e2e8f0;line-height:1.55}
+header{padding:28px 18px 10px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(25px,6vw,40px)}h1 span{color:#34d399}.sub{color:#94a3b8;max-width:800px}
+main{max-width:1080px;margin:auto;padding:14px 18px 30px;display:grid;gap:16px}
+.card{background:#16203a;border:1px solid #26355c;border-radius:16px;padding:18px}
+.card h2{margin:0 0 10px;font-size:20px}.card h3{margin:16px 0 6px;color:#6ee7b7;font-size:16px}
+.banner{background:#052e22;border:2px solid #059669;border-radius:14px;padding:16px;color:#a7f3d0;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+label{font-size:13px;color:#cbd5e1;display:grid;gap:4px}input[type=range]{width:100%;accent-color:#34d399}
+button{background:#059669;color:#fff;border:0;border-radius:10px;padding:11px 18px;font-size:15px;cursor:pointer;font-weight:700}
+button:hover{background:#047857}button.alt{background:#26355c}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.stat{background:#0c1222;border:1px solid #26355c;border-radius:12px;padding:12px}.stat b{display:block;font-size:24px;color:#34d399}.stat span{font-size:12px;color:#94a3b8}
+.stat.warn b{color:#fbbf24}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px 8px;border-bottom:1px solid #26355c;text-align:left;vertical-align:top;word-break:break-word}th{color:#6ee7b7}
+.scroll{overflow-x:auto}.note{color:#94a3b8;font-size:13px}
+footer{max-width:1080px;margin:auto;padding:0 18px 36px;color:#94a3b8;font-size:13px}
+code{background:#0c1222;padding:1px 6px;border-radius:6px;color:#fbbf24}
+.bar{height:12px;background:#26355c;border-radius:6px;overflow:hidden;min-width:70px}.bar i{display:block;height:100%;background:#34d399}
+canvas{max-width:100%;height:auto;background:#fff;border-radius:10px}
+@media(max-width:560px){.card{padding:14px}th,td{font-size:12px;padding:6px 5px}}
+</style>
+</head>
+<body>
+<header>
+<h1>👆 指紋熵實驗室 <span>Fingerprint Entropy Lab</span></h1>
+<p class="sub">在本機量測 canvas / 字型 / 音訊等瀏覽器指紋訊號，計算每項屬性的熵（bits），並正確處理相關性來組合總熵、估計唯一性。</p>
+</header>
+<main>
+<div class="banner">🔒 <b>只在本機計算，絕不上傳、不追蹤：</b>本頁讀取的瀏覽器訊號只在你的分頁記憶體中處理，<b>不會傳送到任何伺服器、不寫入任何本機儲存、不做跨站追蹤</b>。重新整理後即消失。你可以斷網後使用本頁，功能完全相同。</div>
+
+<section class="card">
+<h2>1️⃣ 本機量測</h2>
+<p class="note">按下量測後，頁面在本機讀取：User-Agent、語言、平台、螢幕、時區、硬體執行緒、觸控、canvas 繪圖雜湊、字型偵測（以文字寬度差異判斷，教學模型）、WebGL 渲染器字串。音訊指紋需另外按鈕觸發（瀏覽器政策），同樣只在本機計算。任何 API 不可用時會標示「不可用」，不會捏造數值。</p>
+<p><button id="btn-measure">🔍 開始本機量測</button> <button class="alt" id="btn-audio">🔊 量測音訊指紋（本機）</button></p>
+<div class="stats" id="stats"></div>
+<p class="note" id="measure-note"></p>
+<div id="canvas-wrap"></div>
+</section>
+
+<section class="card">
+<h2>2️⃣ 每項屬性的熵</h2>
+<p class="note">「驚奇值」surprisal = −log₂ p(你的類別)：越罕見的類別，揭露越多 bits。參考分布為<b>示意分布（教學模型，非真實人口統計）</b>，用來示範計算方法；真實熵需以目標母體實測（如 Panopticlick / AmIUnique 研究）。</p>
+<div class="scroll"><table><thead><tr><th>屬性</th><th>你的值（僅顯示於本機）</th><th>類別機率 p（示意）</th><th>驚奇值 bits</th><th></th><th>相關群組</th></tr></thead><tbody id="attr-body"></tbody></table></div>
+</section>
+
+<section class="card">
+<h2>3️⃣ 正確組合總熵（相關性修正）</h2>
+<p class="note">常見錯誤：把每項 bits 直接相加。螢幕解析度、像素比、色深高度相關，User-Agent 與平台、WebGL 也相關——直接相加會高估。本頁用條件熵概念修正（教學模型）：依序加入屬性時，扣除與先前屬性的互資訊估計 I ≈ ρ·min(H<sub>新</sub>, H<sub>先前</sub>)（ρ 為示意相關係數），等效貢獻 = H − max 互資訊，確保總熵介於「最大單項」與「天真總和」之間。</p>
+<div class="stats" id="compose-stats"></div>
+<div class="scroll"><table><thead><tr><th>加入順序</th><th>原始 bits</th><th>扣除互資訊</th><th>等效貢獻 bits</th><th>累計總熵</th></tr></thead><tbody id="compose-body"></tbody></table></div>
+</section>
+
+<section class="card">
+<h2>4️⃣ 唯一性估計</h2>
+<div class="grid">
+<label>母體大小 N（對數尺度）<span id="v-pop"></span><input type="range" id="in-pop" min="3" max="10" step="0.1" value="8"></label>
+</div>
+<div class="stats" id="unique-stats"></div>
+<p class="note">估計方法（教學模型）：假設指紋在母體中近似均勻分布，另一人撞號機率 p ≈ 2<sup>−H</sup>，預期匿名集大小 = N·2<sup>−H</sup>，無人撞號（唯一）機率以 Poisson 近似 exp(−(N−1)·2<sup>−H</sup>)。真實分布偏斜時，唯一性取決於碰撞熵而非 Shannon 熵，此為示意估計。</p>
+<h3>怎麼降低指紋熵？</h3>
+<ul>
+<li>使用會統一化指紋的瀏覽器/模式（如 Tor Browser 的一致化策略、Firefox resistFingerprinting）。</li>
+<li>封鎖或隨機化 canvas / 音訊讀取（注意：隨機化本身也可能成為訊號）。</li>
+<li>減少罕見字型、罕見外掛；保持瀏覽器與作業系統為常見版本。</li>
+<li>理解取捨：無痕模式防的是本機紀錄，不防指紋追蹤。</li>
+</ul>
+</section>
+</main>
+<footer><p><b>免責聲明 Disclaimer：</b>本網站為非營利教育用途之教學模型；參考分布與相關係數為示意值，非真實統計，唯一性為近似估計，不構成隱私或資安建議。所有量測僅在本機瀏覽器執行，不上傳、不追蹤、不儲存任何資料。</p></footer>
+<script>
+(function(){
+'use strict';
+/* ---------- 純函數：熵數學 ---------- */
+function shannonEntropy(probs){
+  var h=0;probs.forEach(function(p){if(p>0)h-=p*Math.log(p)/Math.LN2;});return h;
+}
+function surprisal(p){
+  if(p<=0)return Infinity;if(p>=1)return 0;
+  return -Math.log(p)/Math.LN2;
+}
+function hashString(str){
+  // cyrb53：確定性 53-bit 雜湊（非加密用途）
+  var h1=0xdeadbeef,h2=0x41c6ce57;
+  for(var i=0,ch;i<str.length;i++){ch=str.charCodeAt(i);
+    h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677);}
+  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);
+  h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+  return (h2>>>0).toString(16).padStart(8,'0')+(h1>>>0).toString(16).padStart(8,'0');
+}
+// 相關性修正組合：contribs=[{name,bits,group}]，rhoOf(a,b) 回傳相關係數 0..1
+var GROUP_RHO={'device':0.55,'display':0.6,'render':0.45};
+function defaultRho(a,b){
+  if(a.group&&a.group===b.group)return GROUP_RHO[a.group]==null?0.4:GROUP_RHO[a.group];
+  // 跨群組弱相關示意：device 與 render、display 仍有關聯
+  var pair=[a.group,b.group].sort().join('-');
+  if(pair==='device-render')return 0.25;
+  if(pair==='device-display')return 0.2;
+  if(pair==='display-render')return 0.15;
+  return 0.03;
+}
+function composeEntropy(contribs,rhoOf){
+  rhoOf=rhoOf||defaultRho;
+  var sorted=contribs.filter(function(c){return c.bits>0&&isFinite(c.bits);})
+    .slice().sort(function(a,b){return b.bits-a.bits;});
+  var steps=[],total=0,naive=0;
+  sorted.forEach(function(c,i){
+    naive+=c.bits;
+    var maxMI=0;
+    for(var j=0;j<i;j++){
+      var rho=Math.max(0,Math.min(1,rhoOf(c,sorted[j])));
+      maxMI=Math.max(maxMI,rho*Math.min(c.bits,sorted[j].bits));
+    }
+    var eff=Math.max(0,c.bits-maxMI);
+    total+=eff;
+    steps.push({name:c.name,bits:c.bits,deducted:maxMI,effective:eff,cumulative:total});
+  });
+  var maxSingle=sorted.length?sorted[0].bits:0;
+  return {total:total,naiveSum:naive,maxSingle:maxSingle,steps:steps,
+    overestimate:naive-total};
+}
+function uniqueness(H,N){
+  var pMatch=Math.pow(2,-H);
+  var expectedSet=N*pMatch;
+  var probUnique=Math.exp(-(N-1)*pMatch);
+  return {pMatch:pMatch,expectedAnonymitySet:expectedSet,probUnique:probUnique,
+    bitsNeeded:Math.log(N)/Math.LN2};
+}
+
+/* ---------- 示意參考分布（教學模型） ---------- */
+// 每項：categories: [ [比對函數名或關鍵字, 機率, 類別標籤], ... ]，最後一項為「其他」
+function catProb(value,rules){
+  for(var i=0;i<rules.length;i++){
+    var r=rules[i];
+    if(r[0]==='*')return {p:r[1],label:r[2]};
+    if(typeof r[0]==='function'&&r[0](value))return {p:r[1],label:r[2]};
+    if(typeof r[0]==='string'&&String(value).toLowerCase().indexOf(r[0])>=0)return {p:r[1],label:r[2]};
+  }
+  return {p:0.01,label:'其他（示意）'};
+}
+var FONT_LIST=['Arial','Verdana','Times New Roman','Courier New','Georgia','Comic Sans MS',
+  'Microsoft JhengHei','PingFang TC','Noto Sans TC','SimSun','PMingLiU','DFKai-SB',
+  'Helvetica','Roboto','Ubuntu','DejaVu Sans','Liberation Sans','Menlo','Consolas','Segoe UI'];
+
+function safe(fn,fallback){try{var v=fn();return v==null?fallback:v;}catch(e){return fallback;}}
+function canvasFingerprint(){
+  return safe(function(){
+    var cv=document.createElement('canvas');cv.width=280;cv.height=60;
+    var ctx=cv.getContext&&cv.getContext('2d');
+    if(!ctx)return null;
+    ctx.textBaseline='top';ctx.font='16px Arial';
+    ctx.fillStyle='#f60';ctx.fillRect(10,10,120,30);
+    ctx.fillStyle='#069';ctx.fillText('Fingerprint ☀ 123',12,14);
+    ctx.fillStyle='rgba(102,204,0,0.7)';ctx.fillText('Fingerprint ☀ 123',14,16);
+    ctx.beginPath();ctx.arc(230,30,18,0,Math.PI*2);ctx.fillStyle='#c0c';ctx.fill();
+    var url=cv.toDataURL?cv.toDataURL():'';
+    if(!url)return null;
+    return {hash:hashString(url),dataUrl:url};
+  },null);
+}
+function detectFonts(){
+  return safe(function(){
+    var cv=document.createElement('canvas');
+    var ctx=cv.getContext&&cv.getContext('2d');
+    if(!ctx||!ctx.measureText)return null;
+    var baseFonts=['monospace','sans-serif','serif'];
+    var testStr='mmmmmmmmmmlliWQ@123';
+    ctx.font='72px monospace';
+    var baseW=ctx.measureText(testStr).width;
+    if(!baseW)return null;
+    var found=[];
+    FONT_LIST.forEach(function(f){
+      var detected=false;
+      baseFonts.forEach(function(bf){
+        ctx.font='72px "'+f+'",'+bf;
+        if(Math.abs(ctx.measureText(testStr).width-baseW)>0.01)detected=true;
+      });
+      if(detected)found.push(f);
+    });
+    return found;
+  },null);
+}
+function webglRenderer(){
+  return safe(function(){
+    var cv=document.createElement('canvas');
+    var gl=cv.getContext&&(cv.getContext('webgl')||cv.getContext('experimental-webgl'));
+    if(!gl)return null;
+    var ext=gl.getExtension&&gl.getExtension('WEBGL_debug_renderer_info');
+    if(ext)return String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL));
+    return String(gl.getParameter(gl.RENDERER)||'WebGL（渲染器隱藏）');
+  },null);
+}
+function audioFingerprint(done){
+  // 只在本機以 OfflineAudioContext 渲染測試音並雜湊取樣；不可用時回報 null，不捏造
+  var AC=safe(function(){return window.OfflineAudioContext||window.webkitOfflineAudioContext;},null);
+  if(!AC){done(null);return;}
+  try{
+    var ctx=new AC(1,44100,44100);
+    var osc=ctx.createOscillator();osc.type='triangle';osc.frequency.value=10000;
+    var comp=ctx.createDynamicsCompressor();
+    osc.connect(comp);comp.connect(ctx.destination);osc.start(0);
+    var p=ctx.startRendering();
+    if(p&&p.then)p.then(function(buf){
+      var data=buf.getChannelData(0),s=0;
+      for(var i=4500;i<5000;i++)s+=Math.abs(data[i]);
+      done({hash:hashString(s.toFixed(8)),sum:s});
+    }).catch(function(){done(null);});
+    else done(null);
+  }catch(e){done(null);}
+}
+
+function collectAttributes(){
+  var nav=safe(function(){return window.navigator;},{})||{};
+  var scr=safe(function(){return window.screen;},{})||{};
+  var attrs=[];
+  function add(name,value,group,rules,display){
+    if(value==null||value===''){attrs.push({name:name,value:'不可用',available:false,bits:0,group:group,p:null});return;}
+    var cp=catProb(value,rules);
+    attrs.push({name:name,value:display||String(value),available:true,group:group,
+      p:cp.p,category:cp.label,bits:surprisal(cp.p)});
+  }
+  add('User-Agent 瀏覽器',safe(function(){return nav.userAgent;},null),'device',
+    [['edg/',0.05,'Edge（示意）'],['firefox',0.04,'Firefox（示意）'],['chrome',0.62,'Chrome 系（示意）'],
+     ['safari',0.24,'Safari（示意）'],['*',0.05,'其他（示意）']]);
+  add('作業系統/平台',safe(function(){return nav.platform||(nav.userAgentData&&nav.userAgentData.platform);},null),'device',
+    [['win',0.38,'Windows（示意）'],['mac',0.16,'macOS（示意）'],['iphone',0.14,'iPhone（示意）'],
+     ['android',0.24,'Android（示意）'],['linux',0.04,'Linux（示意）'],['*',0.04,'其他（示意）']]);
+  add('語言',safe(function(){return nav.language;},null),'device',
+    [['en',0.32,'英語系（示意）'],['zh-tw',0.012,'繁中-台灣（示意）'],['zh',0.08,'中文其他（示意）'],
+     ['ja',0.03,'日語（示意）'],['*',0.558,'其他語言（示意）']]);
+  add('時區',safe(function(){return Intl.DateTimeFormat().resolvedOptions().timeZone;},null),'device',
+    [['taipei',0.008,'Asia/Taipei（示意）'],['tokyo',0.02,'Asia/Tokyo（示意）'],
+     ['new_york',0.05,'America/New_York（示意）'],['london',0.03,'Europe/London（示意）'],['*',0.892,'其他時區（示意）']]);
+  var screenStr=safe(function(){return scr.width&&scr.height?scr.width+'×'+scr.height:null;},null);
+  add('螢幕解析度',screenStr,'display',
+    [['1920×1080',0.22,'1920×1080（示意）'],['1366×768',0.09,'1366×768（示意）'],
+     ['1536×864',0.08,'1536×864（示意）'],['2560×1440',0.05,'2560×1440（示意）'],
+     ['390×844',0.04,'手機常見（示意）'],['*',0.52,'其他解析度（示意）']]);
+  add('裝置像素比 DPR',safe(function(){return window.devicePixelRatio;},null),'display',
+    [[function(v){return v===1;},0.45,'DPR=1（示意）'],[function(v){return v===2;},0.25,'DPR=2（示意）'],
+     [function(v){return v>2;},0.15,'DPR>2（示意）'],['*',0.15,'其他 DPR（示意）']]);
+  add('色深',safe(function(){return scr.colorDepth;},null),'display',
+    [[function(v){return v===24;},0.85,'24-bit（示意）'],[function(v){return v===30;},0.08,'30-bit（示意）'],['*',0.07,'其他（示意）']]);
+  add('硬體執行緒',safe(function(){return nav.hardwareConcurrency;},null),'device',
+    [[function(v){return v===8;},0.30,'8 執行緒（示意）'],[function(v){return v===4;},0.22,'4 執行緒（示意）'],
+     [function(v){return v>=16;},0.12,'≥16（示意）'],['*',0.36,'其他（示意）']]);
+  add('觸控點數',safe(function(){return nav.maxTouchPoints;},null),'device',
+    [[function(v){return v===0;},0.42,'無觸控（示意）'],[function(v){return v>=5;},0.45,'多點觸控（示意）'],['*',0.13,'其他（示意）']]);
+  var cf=canvasFingerprint();
+  attrs.push(cf?{name:'Canvas 指紋雜湊',value:cf.hash,available:true,group:'render',p:0.002,
+      category:'近乎唯一雜湊（示意 p）',bits:surprisal(0.002),canvasDataUrl:cf.dataUrl}
+    :{name:'Canvas 指紋雜湊',value:'不可用（此環境無 canvas）',available:false,bits:0,group:'render',p:null});
+  var fonts=detectFonts();
+  attrs.push(fonts?{name:'偵測到的字型（'+fonts.length+'/'+FONT_LIST.length+'）',
+      value:fonts.length?fonts.join('、'):'（未偵測到清單字型）',available:true,group:'render',
+      p:Math.max(0.004,0.4/Math.pow(1.6,fonts.length)),category:'字型組合（示意）',
+      bits:surprisal(Math.max(0.004,0.4/Math.pow(1.6,fonts.length))),fonts:fonts}
+    :{name:'字型偵測',value:'不可用（此環境無 canvas 量測）',available:false,bits:0,group:'render',p:null});
+  var gl=webglRenderer();
+  attrs.push(gl?{name:'WebGL 渲染器',value:gl,available:true,group:'render',p:0.02,
+      category:'GPU 型號類別（示意）',bits:surprisal(0.02)}
+    :{name:'WebGL 渲染器',value:'不可用',available:false,bits:0,group:'render',p:null});
+  return attrs;
+}
+
+/* ---------- UI ---------- */
+function $(id){return document.getElementById(id);}
+var state={attrs:[],composed:null,audio:null};
+function fmt(x,d){return x.toFixed(d==null?2:d);}
+function render(){
+  var attrs=state.attrs;
+  var composed=composeEntropy(attrs.filter(function(a){return a.available;})
+    .map(function(a){return {name:a.name,bits:a.bits,group:a.group};}));
+  state.composed=composed;
+  var avail=attrs.filter(function(a){return a.available;}).length;
+  $('stats').innerHTML=
+    '<div class="stat"><b>'+fmt(composed.total,1)+' bits</b><span>修正後總熵（相關性扣除）</span></div>'+
+    '<div class="stat warn"><b>'+fmt(composed.naiveSum,1)+' bits</b><span>天真相加（高估 '+fmt(composed.overestimate,1)+' bits）</span></div>'+
+    '<div class="stat"><b>'+avail+' / '+attrs.length+'</b><span>可用訊號數</span></div>'+
+    '<div class="stat"><b>'+(state.audio?state.audio.hash.slice(0,8)+'…':'未量測')+'</b><span>音訊指紋雜湊（本機）</span></div>';
+  var maxBits=Math.max.apply(null,attrs.map(function(a){return a.bits;}).concat([1]));
+  $('attr-body').innerHTML=attrs.map(function(a){
+    return '<tr><td>'+a.name+'</td><td>'+a.value+'</td><td>'+(a.p==null?'—':fmt(a.p,3)+'<br><span class="note">'+a.category+'</span>')+
+      '</td><td>'+(a.available?fmt(a.bits):'—')+'</td><td><div class="bar"><i style="width:'+Math.round(a.bits/maxBits*100)+'%"></i></div></td><td>'+a.group+'</td></tr>';
+  }).join('');
+  $('compose-stats').innerHTML=
+    '<div class="stat"><b>'+fmt(composed.maxSingle,1)+'</b><span>最大單項 bits（總熵下限）</span></div>'+
+    '<div class="stat"><b>'+fmt(composed.total,1)+'</b><span>修正後總熵 bits</span></div>'+
+    '<div class="stat warn"><b>'+fmt(composed.naiveSum,1)+'</b><span>天真相加 bits（總熵上限）</span></div>';
+  $('compose-body').innerHTML=composed.steps.map(function(s){
+    return '<tr><td>'+s.name+'</td><td>'+fmt(s.bits)+'</td><td>−'+fmt(s.deducted)+'</td><td>'+fmt(s.effective)+'</td><td>'+fmt(s.cumulative)+'</td></tr>';
+  }).join('');
+  renderUnique();
+}
+function renderUnique(){
+  if(!state.composed)return;
+  var N=Math.pow(10,+$('in-pop').value);
+  $('v-pop').textContent='= 10^'+fmt(+$('in-pop').value,1)+' ≈ '+Math.round(N).toLocaleString('en-US')+' 人';
+  var u=uniqueness(state.composed.total,N);
+  $('unique-stats').innerHTML=
+    '<div class="stat"><b>'+fmt(u.bitsNeeded,1)+' bits</b><span>在此母體中唯一所需的熵 log₂N</span></div>'+
+    '<div class="stat"><b>'+(u.expectedAnonymitySet>=1?fmt(u.expectedAnonymitySet,1):u.expectedAnonymitySet.toExponential(2))+'</b><span>預期匿名集大小（人）</span></div>'+
+    '<div class="stat '+(u.probUnique>0.5?'warn':'')+'"><b>'+fmt(u.probUnique*100,1)+'%</b><span>無人撞號（唯一）機率估計</span></div>';
+}
+function measure(){
+  state.attrs=collectAttributes();
+  var cf=state.attrs.filter(function(a){return a.canvasDataUrl;})[0];
+  $('canvas-wrap').innerHTML=cf?'<h3>Canvas 測試圖（本機繪製）</h3><img alt="canvas fingerprint test" src="'+cf.canvasDataUrl+'" width="280" height="60">':'';
+  $('measure-note').textContent='量測完成：以上值只存在於本分頁記憶體，未上傳、未儲存。參考分布為示意教學模型。';
+  render();
+}
+$('btn-measure').addEventListener('click',measure);
+$('btn-audio').addEventListener('click',function(){
+  audioFingerprint(function(res){
+    state.audio=res;
+    if(res){
+      // 音訊雜湊近乎唯一：以示意 p 加入組合（render 群組）
+      state.attrs=state.attrs.filter(function(a){return a.name!=='音訊指紋雜湊';});
+      state.attrs.push({name:'音訊指紋雜湊',value:res.hash,available:true,group:'render',
+        p:0.01,category:'音訊渲染差異（示意 p）',bits:surprisal(0.01)});
+      render();
+    }else{
+      $('measure-note').textContent='此環境不支援 OfflineAudioContext，音訊指紋不可用（未捏造數值）。';
+    }
+  });
+});
+$('in-pop').addEventListener('input',renderUnique);
+measure();
+
+window.__app={shannonEntropy:shannonEntropy,surprisal:surprisal,hashString:hashString,
+  composeEntropy:composeEntropy,defaultRho:defaultRho,uniqueness:uniqueness,catProb:catProb,
+  collectAttributes:collectAttributes,canvasFingerprint:canvasFingerprint,detectFonts:detectFonts,
+  webglRenderer:webglRenderer,audioFingerprint:audioFingerprint,FONT_LIST:FONT_LIST,
+  getState:function(){return state;},measure:measure};
+})();
+</script>
+</body>
+</html>
